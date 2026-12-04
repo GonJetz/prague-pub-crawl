@@ -198,8 +198,8 @@ body.menu-open{overflow:hidden}
 .mlink:focus-visible{outline:2px solid #ffffff;outline-offset:2px;border-radius:8px}
 /* team screen */
 .menu-inner{margin-block:auto}
-#teampick,#teamview{display:grid;gap:22px}
-#teampick[hidden],#teamview[hidden]{display:none}
+#teamview{display:grid;gap:22px}
+#teamview .mlink + .mlink{margin-top:-18px}
 /* keep small labels tight to their titles */
 .menu-sub{margin-top:-12px}
 #tvnum{margin-bottom:-14px}
@@ -347,22 +347,14 @@ a.btn{text-decoration:none}
 
   <div class="menu" id="teams" hidden>
     <div class="menu-inner">
-      <div id="teampick">
-        <div class="menu-title sm">Pick your team</div>
-        <p class="team-welcome">Welcome to Piwo City, gents. Two teams, two routes, ten pubs each. Your paths cross at pubs 3, 6 and 10, so be there with a pint in hand.</p>
-        <div class="menu-btns">
-          <button class="mbtn team-slav" data-team="slav"><span class="mb-k">Team 1</span>Team Slav</button>
-          <button class="mbtn team-chav" data-team="chav"><span class="mb-k">Team 2</span>Team Chav</button>
-        </div>
-        <button class="mlink" id="teamsback">← Home screen</button>
-      </div>
-      <div id="teamview" hidden>
+      <div id="teamview">
         <div class="mc-label" id="tvnum"></div>
         <div class="menu-title sm" id="tvname"></div>
         <p class="team-welcome" id="tvwelcome"></p>
         <ol class="route" id="tvroute"></ol>
         <div class="menu-btns"><button class="mbtn" id="tvgo">Let's go</button></div>
-        <button class="mlink" id="tvswitch">Switch team</button>
+        <button class="mlink" id="tvswitch">Not you? Enter your code</button>
+        <button class="mlink" id="teamsback">← Home screen</button>
       </div>
     </div>
   </div>
@@ -1295,17 +1287,13 @@ function closeMenu() {
   menuEl.hidden = true;
   document.body.classList.remove("menu-open");
 }
-// ---------- team screen: pick Team Slav or Team Chav, see the route, then go ----------
+// ---------- team screen: your passcode puts you on your team; see the route, then go ----------
 const teamsEl = document.getElementById("teams");
-const teamPick = document.getElementById("teampick");
-const teamView = document.getElementById("teamview");
 function showTeams(key) {
   menuEl.hidden = true;
   teamsEl.hidden = false;
   document.body.classList.add("menu-open");
-  teamPick.hidden = !!key;
-  teamView.hidden = !key;
-  if (key) renderTeamView(key);
+  renderTeamView(key);
   teamsEl.scrollTop = 0;
 }
 function renderTeamView(key) {
@@ -1330,28 +1318,20 @@ function renderTeamView(key) {
     ]);
   }));
 }
-// Start crawl: straight to your team's route if this phone already picked one.
-// A team is open on this phone once someone on it has entered their own code here.
-// (Unlocks from the old shared team codes don't count.)
-const isUnlocked = key => !!(state.who && PEOPLE[state.who] && PEOPLE[state.who].team === key);
-document.getElementById("menustart").addEventListener("click", () => showTeams(isUnlocked(state.team) ? state.team : null));
+// Start crawl asks for your passcode every time; the code says who you are and puts you on your team.
+document.getElementById("menustart").addEventListener("click", openLock);
 function enterTeam(who) {
   state.who = who;
   state.team = PEOPLE[who].team;
   save();
   showTeams(state.team);
 }
-teamPick.querySelectorAll("[data-team]").forEach(b => b.addEventListener("click", () => {
-  const key = b.dataset.team;
-  if (isUnlocked(key)) showTeams(key);
-  else openLock(key);
-}));
 
 // ---------- passcode screen, in the style of an iPhone lock screen ----------
 // Only hashes are kept here, not the codes. This is a light lock: the site has no server,
 // so it keeps the other team out of your route but would not stop a determined techie.
-// Every person has their own code (see passcodes.txt, kept out of the repo). A code only opens its own team,
-// and tells the app who is holding the phone so it can greet them by name.
+// Every person has their own code (see passcodes.txt, kept out of the repo). The code tells the app
+// who is holding the phone, so it can put them on their team and greet them by name.
 const PEOPLE = {
   John:    { team: "slav", hash: "5bb4ecf0022d27ffff0b59ac3d8482c0c8e7e21362d93c49e56498819d57dbf1",
              hi: "Welcome, John. You built this app, so if the map breaks, that's on you. Lead from the front." },
@@ -1379,7 +1359,7 @@ const lockEl = document.getElementById("lock");
 const lockDots = document.getElementById("lockdots");
 const lockTitle = document.getElementById("locktitle");
 const lockAction = document.getElementById("lockaction");
-let lockTeam = null, lockCode = "", lockBusy = false;
+let lockCode = "", lockBusy = false;
 async function sha256(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -1388,18 +1368,22 @@ function paintLock() {
   [...lockDots.children].forEach((d, k) => d.classList.toggle("on", k < lockCode.length));
   lockAction.textContent = lockCode.length ? "Delete" : "Cancel";
 }
-function openLock(key) {
-  lockTeam = key;
+function openLock() {
   lockCode = "";
-  lockTitle.textContent = `Enter ${TEAMS[key].name} Passcode`;
-  lockEl.style.setProperty("--tc", TEAMS[key].color);
+  lockTitle.textContent = "Enter Your Passcode";
   paintLock();
   lockEl.hidden = false;
 }
 function closeLock() {
   lockEl.hidden = true;
-  lockTeam = null;
   lockCode = "";
+}
+// Each code is hashed with its owner's team name, so try the code against everyone.
+async function whoseCode(code) {
+  for (const n in PEOPLE) {
+    if ((await sha256(`piwo-city:${PEOPLE[n].team}:${code}`)) === PEOPLE[n].hash) return n;
+  }
+  return null;
 }
 async function lockPress(d) {
   if (lockBusy || lockCode.length >= PASS_LEN) return;
@@ -1407,8 +1391,7 @@ async function lockPress(d) {
   paintLock();
   if (lockCode.length < PASS_LEN) return;
   lockBusy = true;
-  const h = await sha256(`piwo-city:${lockTeam}:${lockCode}`);
-  const who = Object.keys(PEOPLE).find(n => PEOPLE[n].team === lockTeam && PEOPLE[n].hash === h);
+  const who = await whoseCode(lockCode);
   if (who) {
     // brief pause so the last dot is seen filling, like the real thing
     setTimeout(() => { closeLock(); lockBusy = false; enterTeam(who); }, 180);
@@ -1430,7 +1413,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Backspace" && lockCode && !lockBusy) { lockCode = lockCode.slice(0, -1); paintLock(); }
   else if (e.key === "Escape") closeLock();
 });
-document.getElementById("tvswitch").addEventListener("click", () => showTeams(null));
+document.getElementById("tvswitch").addEventListener("click", openLock);
 document.getElementById("teamsback").addEventListener("click", () => { teamsEl.hidden = true; openMenu(); });
 document.getElementById("tvgo").addEventListener("click", () => {
   teamsEl.hidden = true;
