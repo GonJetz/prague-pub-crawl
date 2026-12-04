@@ -1310,9 +1310,10 @@ function showTeams(key) {
 }
 function renderTeamView(key) {
   const t = TEAMS[key], other = TEAMS[t.other];
-  document.getElementById("tvnum").textContent = "Team " + t.n;
+  const me = state.who && PEOPLE[state.who] && PEOPLE[state.who].team === key ? state.who : null;
+  document.getElementById("tvnum").textContent = "Team " + t.n + (me ? " · " + me : "");
   document.getElementById("tvname").textContent = t.name;
-  document.getElementById("tvwelcome").textContent = t.welcome;
+  document.getElementById("tvwelcome").textContent = me ? PEOPLE[me].hi : t.welcome;
   const go = document.getElementById("tvgo");
   go.className = "mbtn team-" + key;
   const list = document.getElementById("tvroute");
@@ -1330,27 +1331,48 @@ function renderTeamView(key) {
   }));
 }
 // Start crawl: straight to your team's route if this phone already picked one.
-const isUnlocked = key => !!(state.unlocked && state.unlocked[key]);
-document.getElementById("menustart").addEventListener("click", () => showTeams(state.team && isUnlocked(state.team) ? state.team : null));
-// Each team has a passcode; once a phone has entered it, that team stays unlocked on that phone.
-function enterTeam(key) {
-  state.unlocked = Object.assign({}, state.unlocked, { [key]: true });
-  state.team = key;
+// A team is open on this phone once someone on it has entered their own code here.
+// (Unlocks from the old shared team codes don't count.)
+const isUnlocked = key => !!(state.who && PEOPLE[state.who] && PEOPLE[state.who].team === key);
+document.getElementById("menustart").addEventListener("click", () => showTeams(isUnlocked(state.team) ? state.team : null));
+function enterTeam(who) {
+  state.who = who;
+  state.team = PEOPLE[who].team;
   save();
-  showTeams(key);
+  showTeams(state.team);
 }
 teamPick.querySelectorAll("[data-team]").forEach(b => b.addEventListener("click", () => {
   const key = b.dataset.team;
-  if (isUnlocked(key)) enterTeam(key);
+  if (isUnlocked(key)) showTeams(key);
   else openLock(key);
 }));
 
 // ---------- passcode screen, in the style of an iPhone lock screen ----------
 // Only hashes are kept here, not the codes. This is a light lock: the site has no server,
 // so it keeps the other team out of your route but would not stop a determined techie.
-const PASS_HASH = {
-  slav: "0d288e948c3c9b8252d82eea563a26a64123243fa302dae3fadccccf0bd61076",
-  chav: "926349af8dee5092b5499cc972ce2ada8c07673c709f564337bcc85f328be969"
+// Every person has their own code (see passcodes.txt, kept out of the repo). A code only opens its own team,
+// and tells the app who is holding the phone so it can greet them by name.
+const PEOPLE = {
+  John:    { team: "slav", hash: "5bb4ecf0022d27ffff0b59ac3d8482c0c8e7e21362d93c49e56498819d57dbf1",
+             hi: "Welcome, John. You built this app, so if the map breaks, that's on you. Lead from the front." },
+  Josh:    { team: "slav", hash: "d6d78b1330db7379724a009729a16add814205d8a725633507ae2e2eabb1ab23",
+             hi: "Welcome, Josh. Pace yourself: it's ten pubs, not a sprint to the first one." },
+  Keiran:  { team: "slav", hash: "7b817fedd5f8806ebc6d5d80c0152a484c933de563d27079f24ed15edaa25454",
+             hi: "Welcome, Keiran. You're on the round at pub 3 when Team Chav turn up. No arguments." },
+  Gyan:    { team: "slav", hash: "ac1fdd4c0fd3ed1f63201ab48a54b78ea0b189a8ca0c8f3b8f8ee24816d83d4e",
+             hi: "Welcome, Gyan. Navigator's job is yours: keep the lads on the route and out of the tourist traps." },
+  Sanskar: { team: "slav", hash: "1bb843a91f35d666f4588965a141d74cef65ff07c92de67b2a53e5b953290780",
+             hi: "Welcome, Sanskar. Official photographer: a team photo at every crossover pub, and no blurry ones." },
+  Rohan:   { team: "chav", hash: "d23332050dd8b2075db032d8ab9e9dba25bc7ac07c3258f371a3d2dcac365404",
+             hi: "Welcome, Rohan. Keep the team moving. Nobody gets left behind at the bar." },
+  Owen:    { team: "chav", hash: "433abcb67ffc7415869d2813345a247a908a2a2e70adb0b19c95a3033bc66e76",
+             hi: "Welcome, Owen. Czech pilsner is cheaper than water here. Act accordingly." },
+  Aaron:   { team: "chav", hash: "df993dd5bc0eb21ddb148bc18519cdf1fe2e0cbf164fe3880a9793b5c1eb81cb",
+             hi: "Welcome, Aaron. First round at pub 1 is on you. Rules are rules." },
+  Ollie:   { team: "chav", hash: "20771a3db2c7374e90f420d0f677f69c226de57182f57778254dd5a5307f609e",
+             hi: "Welcome, Ollie. You're in charge of the kitty. Guard it with your life." },
+  Haneef:  { team: "chav", hash: "aa179cff098af92a3abd35cf86f333045907166cee2394c029f8925cdf07fde6",
+             hi: "Welcome, Haneef. Hydration officer: one water for every pint. Someone has to." }
 };
 const PASS_LEN = 4;
 const lockEl = document.getElementById("lock");
@@ -1385,10 +1407,11 @@ async function lockPress(d) {
   paintLock();
   if (lockCode.length < PASS_LEN) return;
   lockBusy = true;
-  const ok = (await sha256(`piwo-city:${lockTeam}:${lockCode}`)) === PASS_HASH[lockTeam];
-  if (ok) {
+  const h = await sha256(`piwo-city:${lockTeam}:${lockCode}`);
+  const who = Object.keys(PEOPLE).find(n => PEOPLE[n].team === lockTeam && PEOPLE[n].hash === h);
+  if (who) {
     // brief pause so the last dot is seen filling, like the real thing
-    setTimeout(() => { const key = lockTeam; closeLock(); lockBusy = false; enterTeam(key); }, 180);
+    setTimeout(() => { closeLock(); lockBusy = false; enterTeam(who); }, 180);
   } else {
     if (navigator.vibrate) navigator.vibrate(200);
     lockDots.classList.remove("shake"); void lockDots.offsetWidth; lockDots.classList.add("shake");
